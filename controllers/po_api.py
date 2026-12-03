@@ -169,6 +169,17 @@ class GrgPoApiController(http.Controller):
         return self._run(lambda api, body: api.grg_product_suggest(
             q=q, limit=limit, strict=truthy(strict), with_variants=truthy(with_variants)))
 
+    # Contact autosuggest by phone digits (or name if letters are typed): ?q=84357&limit=10&strict=0
+    @http.route(BASE + '/contact-suggest', methods=['GET'], **ROUTE)
+    def contact_suggest(self, q='', phone='', limit=10, strict=None, **kw):
+        truthy = lambda v: str(v or '').lower() in ('1', 'true', 'yes')
+        return self._run(lambda api, body: api.grg_contact_suggest(q=q or phone, limit=limit, strict=truthy(strict)))
+
+    # Save a contact: {"phone": "9876543210", "name": "Ravi Kumar"} (+ optional email, gst_number, city, type)
+    @http.route(BASE + '/contact-create', methods=['POST'], **ROUTE)
+    def contact_create(self, **kw):
+        return self._run(lambda api, body: api.grg_contact_create(body), with_body=True)
+
     # Confirm PO: draft/sent -> purchase. Body {"po_id": 16} (or POST /grg/api/po/16/confirm)
     @http.route([BASE + '/confirm-po', BASE + '/po/<int:po_id>/confirm'], methods=['POST'], **ROUTE)
     def confirm_po(self, po_id=None, **kw):

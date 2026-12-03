@@ -968,6 +968,124 @@ class GrgPoApi(models.AbstractModel):
             'stats': {'duration_ms': int((time.time() - t0) * 1000)},
         }
 
+    # ------------------------------------------------------ contact autosuggest
+    @api.model
+    def _grg_phone_digits(self, raw):
+        """Digits of a phone number without the +91 / 0 prefix (may be partial while typing)."""
+        digits = re.sub(r'\D', '', str(raw or ''))
+        if len(digits) > 10 and digits.startswith('91'):
+            digits = digits[2:]
+        if len(digits) > 10 and digits.startswith('0'):
+            digits = digits[1:]
+        if len(digits) == 11 and digits.startswith('0'):
+            digits = digits[1:]
+        return digits
+
+    @api.model
+    def _grg_contact_dict(self, p):
+        return {
+            'partner_id': p.id,
+            'name': p.name,
+            'phone': p.phone or None,
+            'phone_10': self._grg_phone_digits(p.phone)[-10:] or None,
+            'email': p.email or None,
+            'gst_number': p.vat or None,
+            'is_company': p.is_company,
+            'city': p.city or None,
+            'is_vendor': (p.supplier_rank or 0) > 0,
+            'is_customer': (p.customer_rank or 0) > 0,
+            'company_id': p.company_id.id or None,
+        }
+
+    @api.model
+    def grg_contact_suggest(self, q='', limit=10, strict=False):
+        """Contacts whose phone matches the typed digits (fastest first: exact -> starts with -> contains).
+        Text with letters searches the name instead. strict=True: only contacts owned by the company."""
+        t0 = time.time()
+        company = self.env.company
+        limit = min(max(_int(limit, 10), 1), 50)
+        q = re.sub(r'\s+', ' ', str(q or '')).strip()
+        Partner = self.env['res.partner']
+        scope = [('company_id', '=', company.id)] if strict else []
+        by_name = bool(re.search(r'[A-Za-z]', q))
+        digits = '' if by_name else self._grg_phone_digits(q)
+        found, matched_by = [], {}
+
+        if by_name and len(q) >= 2:
+            for p in Partner.search(scope + [('name', '=ilike', q + '%')], limit=limit, order='name, id'):
+                found.append(p); matched_by[p.id] = 'name_prefix'
+            if len(found) < limit:
+                for p in Partner.search(scope + [('name', 'ilike', q), ('id', 'not in', [f.id for f in found])],
+                                        limit=limit - len(found), order='name, id'):
+                    found.append(p); matched_by[p.id] = 'name_contains'
+        elif len(digits) >= 3:
+            Partner.flush_model(['phone', 'active', 'company_id'])
+            self.env.cr.execute(SQL("""
+                SELECT id, CASE WHEN d = %(q)s THEN 0 WHEN d LIKE %(pre)s THEN 1 ELSE 2 END AS rank
+                  FROM (SELECT id, right(regexp_replace(phone, '\\D', '', 'g'), 10) AS d
+                          FROM res_partner WHERE active AND phone IS NOT NULL AND phone <> '') x
+                 WHERE d LIKE %(any)s
+                 ORDER BY rank, id
+                 LIMIT %(lim)s""", q=digits, pre=digits + '%', any='%' + digits + '%', lim=limit * 5))
+            rows = self.env.cr.fetchall()
+            allowed = set(Partner.search(scope + [('id', 'in', [r[0] for r in rows])]).ids)  # record rules
+            names = {0: 'phone_exact', 1: 'phone_prefix', 2: 'phone_contains'}
+            for pid, rank in rows:
+                if pid in allowed and len(found) < limit:
+                    found.append(Partner.browse(pid)); matched_by[pid] = names[rank]
+
+        recs = Partner.browse([p.id for p in found])
+        recs.fetch(['name', 'phone', 'email', 'vat', 'is_company', 'city', 'supplier_rank', 'customer_rank', 'company_id'])
+        return {
+            'success': True,
+            'query': q,
+            'search_by': 'name' if by_name else 'phone',
+            'company_id': company.id,
+            'strict': bool(strict),
+            'count': len(recs),
+            'contacts': [dict(self._grg_contact_dict(p), matched_by=matched_by[p.id]) for p in recs],
+            'stats': {'duration_ms': int((time.time() - t0) * 1000)},
+        }
+
+    @api.model
+    def grg_contact_create(self, data):
+        """Save a contact from phone + name. If the phone already exists, that contact is returned (created=false)."""
+        data = data if isinstance(data, dict) else {}
+        name = re.sub(r'\s+', ' ', str(data.get('name') or data.get('party_name') or '')).strip()
+        phone = self._grg_phone_digits(data.get('phone') or data.get('mobile') or '')
+        if not (len(phone) == 10 and phone[0] in '6789'):
+            raise UserError(_('phone must be a valid 10-digit mobile number (e.g. 9876543210).'))
+        existing = self._grg_find_partner('mobile', phone)
+        if existing:
+            return {'success': True, 'created': False,
+                    'message': 'Contact with phone %s already exists.' % phone,
+                    'contact': self._grg_contact_dict(existing)}
+        if not name:
+            raise UserError(_('name is required'))
+        vals = {'name': name, 'phone': phone, 'company_type': 'person',
+                'country_id': self.env.company.country_id.id or False}
+        if data.get('email'):
+            vals['email'] = str(data['email']).strip()
+        if data.get('city'):
+            vals['city'] = str(data['city']).strip()
+        gst = re.sub(r'\s', '', str(data.get('gst_number') or '')).upper()
+        if gst:
+            if not GSTIN_RE.match(gst):
+                raise UserError(_('gst_number must be a valid 15-character GSTIN.'))
+            vals.update(vat=gst, company_type='company')
+        kind = str(data.get('type') or '').strip().lower()
+        if kind in ('vendor', 'supplier'):
+            vals['supplier_rank'] = 1
+        elif kind == 'customer':
+            vals['customer_rank'] = 1
+        try:
+            partner = self.env['res.partner'].create(vals)
+        except AccessError:
+            raise AccessError(_("User %s is not allowed to create contacts. Give this user the 'Contact Creation' right.",
+                                self.env.user.name))
+        return {'success': True, 'created': True, 'message': 'Contact %s saved.' % partner.name,
+                'contact': self._grg_contact_dict(partner)}
+
     # ------------------------------------------------------------ confirm PO
     @api.model
     def grg_confirm_po(self, po_id):
