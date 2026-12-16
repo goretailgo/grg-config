@@ -447,6 +447,12 @@ class GrgPoApi(models.AbstractModel):
         No po_id  -> create a new PO (duplicate bill check first).
         po_id     -> add products to that existing PO (same variant = qty increased).
         Runs in one DB transaction: any error rolls everything back.
+
+        Products (19.0.1.26.0): a NEW product is created for every product name, even when one with
+        that name exists, unless "create_new_product": false is sent (top level or per product).
+        With false the existing product (same name, or "product_tmpl_id") is reused and its cost,
+        selling price, price list and variants are updated; if none is found a new one is created.
+        On an upsert the products already on the draft PO being overwritten are reused.
         """
         t0 = time.time()
         body = body if isinstance(body, dict) else {}
@@ -463,6 +469,20 @@ class GrgPoApi(models.AbstractModel):
                 return float(v)
             except (TypeError, ValueError):
                 raise UserError(_('%s must be a number', n))
+
+        def flag(v, n, default):
+            if v is None or (isinstance(v, str) and not v.strip()):
+                return default
+            if isinstance(v, bool):
+                return v
+            t = str(v).strip().lower()
+            if t in ('1', 'true', 'yes', 'y', 'on'):
+                return True
+            if t in ('0', 'false', 'no', 'n', 'off'):
+                return False
+            raise UserError(_('%s must be true or false', n))
+
+        create_new_default = flag(body.get('create_new_product'), 'create_new_product', True)
 
         # ---------------- mode + header fields
         add_po_id = None
@@ -534,7 +554,17 @@ class GrgPoApi(models.AbstractModel):
                     'selling': num(v['selling_price'], 'selling_price') if v.get('selling_price') is not None else top_sell,
                     'attributes': attrs,
                 })
+            tmpl_id = None
+            if p.get('product_tmpl_id') not in (None, ''):
+                try:
+                    tmpl_id = int(str(p['product_tmpl_id']).strip())
+                except ValueError:
+                    raise UserError(_('products[%s].product_tmpl_id must be a number', pi))
             products.append({
+                # per-product flag > product_tmpl_id sent (= reuse it) > top-level flag (default true)
+                'create_new': flag(p.get('create_new_product'), 'products[%s].create_new_product' % pi,
+                                   False if tmpl_id else create_new_default),
+                'tmpl_id': tmpl_id,
                 'name': str(p['product_name']).strip(),
                 'category_name': p.get('category_name'),
                 'pos_category_id': p.get('pos_category_id'),
@@ -638,15 +668,33 @@ class GrgPoApi(models.AbstractModel):
                     v['attr_ids'] = [attr_by_name[a['name']].id for a in v['attributes']]
                     v['value_ids'] = [val_by_key[(attr_by_name[a['name']].id, a['value'])].id for a in v['attributes']]
 
-            # ---------------- templates: create new / extend existing
+            # ---------------- templates: create new (default) / reuse existing (create_new_product false)
             Tmpl = env['product.template']
-            names = list(dict.fromkeys(p['name'] for p in products))
-            tmpl_by_name = {}
-            for t in Tmpl.search([('name', 'in', names)], order='id'):
-                tmpl_by_name.setdefault(t.name, t)
             groups = {}
             for p in products:
                 groups.setdefault(p['name'], []).append(p)
+            for name, plist in groups.items():
+                if len({(p['create_new'], p['tmpl_id']) for p in plist}) > 1:
+                    raise UserError(_(
+                        'Product "%s" is sent more than once with different create_new_product / product_tmpl_id '
+                        'values; send the same values for every entry of one product', name))
+
+            # an upsert overwrites a draft PO: reuse the products already on it instead of duplicating them
+            upsert_tmpl = {}
+            if upsert_po:
+                for l in upsert_po.order_line.filtered(lambda l: l.product_id).sorted('id', reverse=True):
+                    upsert_tmpl.setdefault(lc(l.product_id.product_tmpl_id.name), l.product_id.product_tmpl_id)
+
+            def find_existing(name, tmpl_id):
+                if tmpl_id:
+                    t = Tmpl.search([('id', '=', tmpl_id)], limit=1)
+                    if not t:
+                        raise MissingError(_('Product template %(id)s (for "%(name)s") not found', id=tmpl_id, name=name))
+                    return t, 'product_tmpl_id', 1
+                pat = name.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+                found = Tmpl.search([('name', '=ilike', pat)], order='id desc').filtered(lambda t: lc(t.name) == lc(name))
+                # several products with this name (new ones are created by default): the newest is used
+                return found[:1], 'name' if found else None, len(found)
 
             def needed_lines(plist):
                 m = {}
@@ -661,6 +709,8 @@ class GrgPoApi(models.AbstractModel):
             categories = env['pos.category'].search([])
 
             def resolve_category(p):
+                if p['category_name'] in (None, '') and p['pos_category_id'] in (None, ''):
+                    return None  # no category sent: the new product gets no POS category
                 if p['category_name']:
                     m = categories.filtered(lambda c: lc(c.name) == lc(p['category_name']))[:1]
                     if m:
@@ -673,11 +723,19 @@ class GrgPoApi(models.AbstractModel):
                     "Category not found for \"%(name)s\". Pass 'category_name' or valid 'pos_category_id'. Available: [%(cats)s]",
                     name=p['name'], cats=', '.join('%s: %s' % (c.id, c.name) for c in categories)))
 
+            def price_list_html(pl):
+                return '<pre>%s</pre>' % html_escape(json.dumps(pl, indent=2, ensure_ascii=False))
+
             tmpl_meta = {}
             for name, plist in groups.items():
-                if name in tmpl_by_name:
-                    t = tmpl_by_name[name]
-                    tmpl_meta[name] = {'tmpl': t, 'is_new': False}
+                create_new, tmpl_id = plist[0]['create_new'], plist[0]['tmpl_id']
+                t, matched_by, matches = Tmpl, None, 0
+                if name.lower() in upsert_tmpl and not tmpl_id:
+                    t, matched_by, matches = upsert_tmpl[name.lower()], 'upsert_po', 1
+                elif not create_new:
+                    t, matched_by, matches = find_existing(name, tmpl_id)
+                if t:
+                    updated = []
                     cmds = []
                     for aid, vids in needed_lines(plist).items():
                         line = t.attribute_line_ids.filtered(lambda l: l.attribute_id.id == aid)[:1]
@@ -687,12 +745,29 @@ class GrgPoApi(models.AbstractModel):
                             add = [x for x in vids if x not in line.value_ids.ids]
                             if add:
                                 cmds.append((1, line.id, {'value_ids': [(4, x) for x in add]}))
+                    vals = {}
                     if cmds:
-                        t.write({'attribute_line_ids': cmds})
+                        vals['attribute_line_ids'] = cmds
+                        updated.append('variants_added')
+                    sell = next((p['selling'] for p in reversed(plist) if p['selling'] is not None), None)
+                    if sell is not None and t.list_price != sell:
+                        vals['list_price'] = sell
+                        updated.append('selling_price')
+                    pl = next((p['price_list'] for p in reversed(plist) if p['price_list'] is not None), None)
+                    if pl is not None and (t.description or '') != price_list_html(pl):
+                        vals['description'] = price_list_html(pl)
+                        updated.append('price_list')
                     if not t.sale_ok:
-                        t.sale_ok = True
+                        vals['sale_ok'] = True
+                        updated.append('sale_ok')
+                    active_before = set(t.product_variant_ids.ids)
+                    if vals:
+                        t.write(vals)
+                    tmpl_meta[name] = {'tmpl': t, 'is_new': False, 'matched_by': matched_by, 'matches': matches,
+                                       'updated': updated, 'create_new': create_new, 'active_before': active_before}
                     continue
                 p = plist[0]
+                categ = resolve_category(p)
                 vals = {
                     'name': name,
                     'type': 'consu',
@@ -702,8 +777,8 @@ class GrgPoApi(models.AbstractModel):
                     'available_in_pos': True,
                     'company_id': company.id,
                     'standard_price': p['cost'],
-                    'pos_categ_ids': [(6, 0, [resolve_category(p)])],
-                    'description': '<pre>%s</pre>' % html_escape(json.dumps(p['price_list'], indent=2, ensure_ascii=False)),
+                    'pos_categ_ids': [(6, 0, [categ] if categ else [])],
+                    'description': price_list_html(p['price_list']),
                     'tracking': 'none',
                     'attribute_line_ids': [(0, 0, {'attribute_id': aid, 'value_ids': [(6, 0, vids)]})
                                            for aid, vids in needed_lines(plist).items()],
@@ -712,7 +787,8 @@ class GrgPoApi(models.AbstractModel):
                     vals['list_price'] = p['selling']
                 if p['hsn'] not in (None, '') and 'l10n_in_hsn_code' in Tmpl._fields:
                     vals['l10n_in_hsn_code'] = str(p['hsn'])
-                tmpl_meta[name] = {'tmpl': Tmpl.create(vals), 'is_new': True}
+                tmpl_meta[name] = {'tmpl': Tmpl.create(vals), 'is_new': True, 'matched_by': None, 'matches': 0,
+                                   'updated': [], 'create_new': create_new, 'active_before': set()}
 
             # ---------------- match requested variants
             for p in products:
@@ -724,13 +800,21 @@ class GrgPoApi(models.AbstractModel):
                 for v in p['variants']:
                     v['ptav_by_val'] = ptav_by_val
                     if not v['value_ids']:
+                        if len(cands) > 1:
+                            raise UserError(_(
+                                'Product "%(name)s" (template %(id)s) has %(n)s variants: send the variant attributes '
+                                '(e.g. Size / Colour) so the right one is used', name=p['name'], id=t.id, n=len(cands)))
                         v['variant'] = cands[0]
                         continue
                     want = [ptav_by_val.get(x) for x in v['value_ids']]
                     match = None
                     if all(want):
                         want_ids = sorted(x.id for x in want)
-                        match = next((c for c in cands if sorted(c.product_template_attribute_value_ids.ids) == want_ids), None)
+                        # archived variants too: one archived earlier is brought back when it is asked for again
+                        match = next((c for c in t.with_context(active_test=False).product_variant_ids
+                                      if sorted(c.product_template_attribute_value_ids.ids) == want_ids), None)
+                        if match and not match.active:
+                            match.active = True
                     if not match:
                         raise UserError(
                             'Variant not found for "%s" (template %s) with [%s]. Template may have extra attribute '
@@ -738,27 +822,46 @@ class GrgPoApi(models.AbstractModel):
                                 p['name'], t.id, ', '.join('%s=%s' % (a['name'], a['value']) for a in v['attributes'])))
                     v['variant'] = match
 
-            # ---------------- variant barcode / cost + Size price_extra
+            # ---------------- archive the combinations Odoo added that nobody asked for
+            # (adding L + Blue to an S/M x Red product also creates L/Red, S/Blue, M/Blue)
+            for name, meta in tmpl_meta.items():
+                asked = {v['variant'].id for p in groups[name] for v in p['variants']}
+                junk = meta['tmpl'].product_variant_ids.filtered(
+                    lambda x: x.id not in meta['active_before'] and x.id not in asked)
+                if junk:
+                    junk.write({'active': False})
+
+            # ---------------- variant barcode / cost + per-variant selling price (price_extra)
             for p in products:
-                touch = p['has_attrs'] or tmpl_meta[p['name']]['is_new']
+                meta = tmpl_meta[p['name']]
+                t = meta['tmpl']
+                single_line = t.attribute_line_ids[:1] if len(t.attribute_line_ids) == 1 else None
                 for v in p['variants']:
                     var = v['variant']
-                    v['barcode'] = var.barcode or None
-                    if touch:
-                        bc = '3000000000000' + str(var.id)
-                        vals = {'standard_price': v['cost']}
-                        if var.barcode != bc:
-                            vals['barcode'] = bc
+                    vals = {}
+                    if not var.barcode:  # an existing barcode (e.g. the maker's) is kept
+                        vals['barcode'] = '3000000000000' + str(var.id)
+                    if var.standard_price != v['cost']:
+                        vals['standard_price'] = v['cost']
+                        if not meta['is_new'] and 'cost_price' not in meta['updated']:
+                            meta['updated'].append('cost_price')
+                    if vals:
                         var.write(vals)
-                        v['barcode'] = bc
-                    for a, val_id in zip(v['attributes'], v['value_ids']):
-                        if lc(a['name']) != 'size':
+                    v['barcode'] = var.barcode or None
+                    if v['selling'] is None:
+                        continue  # no selling price sent: the variant price is left as it is
+                    base = p['selling'] if p['selling'] is not None else t.list_price
+                    for a, aid, val_id in zip(v['attributes'], v['attr_ids'], v['value_ids']):
+                        # the price difference sits on the Size value (or on the only attribute of the product)
+                        if lc(a['name']) != 'size' and not (single_line and single_line.attribute_id.id == aid):
                             continue
                         ptav = v['ptav_by_val'].get(val_id)
-                        base, sell = p['selling'], v['selling']
-                        extra = 0 if base is None or sell is None else sell - base
+                        extra = v['selling'] - base
                         if ptav and ptav.price_extra != extra:
                             ptav.price_extra = extra
+                            if not meta['is_new'] and 'variant_selling_price' not in meta['updated']:
+                                meta['updated'].append('variant_selling_price')
+                        break
 
             # ---------------- PO lines (same variant aggregated)
             date_planned = fields.Datetime.to_string(
@@ -840,6 +943,10 @@ class GrgPoApi(models.AbstractModel):
                 'product_name': p['name'],
                 'product_tmpl_id': tmpl_meta[p['name']]['tmpl'].id,
                 'is_new_template': tmpl_meta[p['name']]['is_new'],
+                'create_new_product': tmpl_meta[p['name']]['create_new'],
+                'matched_by': tmpl_meta[p['name']]['matched_by'],
+                'same_name_products': tmpl_meta[p['name']]['matches'],
+                'updated': tmpl_meta[p['name']]['updated'],
                 'variants': [{
                     'variant_id': v['variant'].id,
                     'barcode': v['barcode'],

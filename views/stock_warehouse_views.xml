@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_warehouse_form_grg_store_config" model="ir.ui.view">
+        <field name="name">stock.warehouse.form.grg.store.config</field>
+        <field name="model">stock.warehouse</field>
+        <field name="inherit_id" ref="stock.view_warehouse"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook/page[@name='warehouse_config']" position="after">
+                <page string="Store Configuration" name="grg_store_config">
+                    <field name="grg_store_config_ui" widget="grg_store_config" nolabel="1" class="w-100"/>
+                </page>
+            </xpath>
+        </field>
+    </record>
+</odoo>

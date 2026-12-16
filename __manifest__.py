@@ -1,14 +1,16 @@
 {
     'name': 'GRG Config - GoRetailGo Customizations',
-    'version': '19.0.1.20.0',
+    'version': '19.0.1.26.0',
     'category': 'Point of Sale',
     'summary': 'GoRetailGo customer customizations bundle (POS, branding, tax defaults, settings)',
     'author': 'GoRetailGo',
-    'depends': ['point_of_sale', 'web', 'account', 'purchase'],
+    'depends': ['stock', 'point_of_sale', 'web', 'account', 'purchase'],
     'data': [
         'views/res_config_settings_views.xml',
         'views/res_company_views.xml',
         'security/ir.model.access.csv',
+        'security/grg_store_config_rules.xml',
+        'views/stock_warehouse_views.xml',
         'data/ir_cron.xml',
     ],
     'assets': {
@@ -21,6 +23,9 @@
             'grg_config/static/src/api_logs/api_log_viewer.js',
             'grg_config/static/src/api_logs/api_log_viewer.xml',
             'grg_config/static/src/api_logs/api_log_viewer.scss',
+            'grg_config/static/src/store_config/store_config.js',
+            'grg_config/static/src/store_config/store_config.xml',
+            'grg_config/static/src/store_config/store_config.scss',
         ],
         'point_of_sale._assets_pos': [
             'grg_config/static/src/app/reload_guard/reload_guard.js',

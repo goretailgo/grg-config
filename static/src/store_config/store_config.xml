@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="grg_config.StoreConfig">
+        <div class="o_grg_sc w-100">
+            <div t-if="!whId" class="alert alert-info mb-0">Save the warehouse first to set up its store configuration.</div>
+            <div t-elif="state.loading and !state.info" class="text-muted p-3"><i class="fa fa-circle-o-notch fa-spin me-2"/>Loading…</div>
+            <t t-else="">
+                <t t-set="info" t-value="state.info"/>
+                <!-- status bar -->
+                <div class="o_grg_sc_status d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <div class="o_grg_sc_pill o_grg_sc_live">
+                        <i class="fa fa-circle me-1"/>
+                        <t t-if="info.live_version">Live: <b>v<t t-esc="info.live_version"/></b>
+                            <span class="text-muted ms-1">applied <t t-esc="fmtDate(info.applied_at)"/> by <t t-esc="info.applied_by"/></span></t>
+                        <t t-else="">Live: <b>blank</b> <span class="text-muted ms-1">(nothing applied yet)</span></t>
+                    </div>
+                    <div t-attf-class="o_grg_sc_pill #{state.dirty ? 'o_grg_sc_dirty' : ''}">
+                        <i class="fa fa-pencil me-1"/>
+                        Editing: <b t-if="state.baseVersion">v<t t-esc="state.baseVersion"/></b><b t-else="">new</b>
+                        <t t-if="state.dirty"> · <span class="o_grg_sc_unsaved">unsaved changes</span></t>
+                        <span class="text-muted ms-1" t-esc="summaryText(summary)"/>
+                    </div>
+                    <i t-if="state.loading or state.busy" class="fa fa-circle-o-notch fa-spin text-muted"/>
+                </div>
+                <!-- toolbar -->
+                <div class="o_grg_sc_toolbar d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <input class="form-control form-control-sm o_grg_sc_note" placeholder="Version note (optional), e.g. Diwali prices"
+                           t-att-value="state.note" t-on-input="(ev) => state.note = ev.target.value"/>
+                    <button type="button" class="btn btn-sm btn-primary" t-att-disabled="state.busy or !state.dirty or state.jsonError"
+                            t-on-click="() => this.saveVersion()" title="Store the current changes as a new version (not live yet)">
+                        <i class="fa fa-save me-1"/>Save version</button>
+                    <button t-if="info.can_apply" type="button" class="btn btn-sm o_grg_sc_btn_apply" t-att-disabled="state.busy or state.jsonError"
+                            t-on-click="() => this.startApply()" title="Make this configuration live (shows warnings first)">
+                        <i class="fa fa-rocket me-1"/><t t-if="state.dirty or !state.baseVersion">Save &amp; apply…</t><t t-else="">Apply v<t t-esc="state.baseVersion"/>…</t></button>
+                    <button t-if="state.dirty" type="button" class="btn btn-sm btn-outline-secondary" t-on-click="() => this.discard()">
+                        <i class="fa fa-undo me-1"/>Discard</button>
+                    <div class="ms-auto d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" t-on-click="() => this.pickFile()"><i class="fa fa-upload me-1"/>Import JSON</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" t-on-click="() => this.exportJson()"><i class="fa fa-download me-1"/>Export</button>
+                        <input type="file" accept=".json,application/json" class="d-none" t-ref="file" t-on-change="onFile"/>
+                    </div>
+                </div>
+                <div t-if="!info.can_apply" class="small text-muted mb-2"><i class="fa fa-lock me-1"/>You can save versions. Only an Inventory Administrator can apply them.</div>
+
+                <div class="o_grg_sc_body d-flex gap-3">
+                    <!-- versions -->
+                    <div class="o_grg_sc_versions">
+                        <div class="o_grg_sc_vhead d-flex justify-content-between align-items-center">
+                            <span>Versions</span><span class="badge text-bg-light" t-esc="info.version_count"/>
+                        </div>
+                        <div t-if="!info.versions.length" class="small text-muted p-2">No versions yet. The live configuration is blank. Design it, then click <b>Save version</b>.</div>
+                        <t t-foreach="info.versions" t-as="v" t-key="v.version_id">
+                            <div t-attf-class="o_grg_sc_v #{v.version === state.baseVersion ? 'o_grg_sc_v_on' : ''}" t-on-click="() => this.openVersion(v.version)">
+                                <div class="d-flex align-items-center gap-1">
+                                    <b>v<t t-esc="v.version"/></b>
+                                    <span t-if="v.is_live" class="badge o_grg_sc_badge_live">LIVE</span>
+                                    <span t-elif="v.apply_count" class="badge text-bg-light" title="Was live before">used</span>
+                                    <span class="ms-auto o_grg_sc_vdate" t-esc="fmtDate(v.created_at)"/>
+                                </div>
+                                <div t-if="v.note" class="o_grg_sc_vnote" t-esc="v.note"/>
+                                <div class="o_grg_sc_vmeta"><t t-esc="v.created_by"/> · <t t-esc="summaryText(v.summary)"/></div>
+                                <div t-if="v.applied_at" class="o_grg_sc_vmeta">applied <t t-esc="fmtDate(v.applied_at)"/> by <t t-esc="v.applied_by"/></div>
+                                <div class="o_grg_sc_vactions" t-if="!v.is_live">
+                                    <button type="button" class="btn btn-link btn-sm p-0" t-on-click.stop="() => this.startApply(v.version)">
+                                        <t t-if="info.can_apply">Apply…</t><t t-else="">Check warnings</t></button>
+                                </div>
+                            </div>
+                        </t>
+                    </div>
+                    <!-- editor / preview -->
+                    <div t-attf-class="o_grg_sc_main flex-grow-1 #{state.full ? 'o_grg_sc_full' : ''}">
+                        <div class="o_grg_sc_tabs d-flex align-items-center gap-1">
+                            <button type="button" t-attf-class="o_grg_sc_tab #{state.tab === 'preview' ? 'active' : ''}" t-on-click="() => this.setTab('preview')"><i class="fa fa-desktop me-1"/>POS preview</button>
+                            <button type="button" t-attf-class="o_grg_sc_tab #{state.tab === 'designer' ? 'active' : ''}" t-on-click="() => this.setTab('designer')"><i class="fa fa-th-large me-1"/>Designer</button>
+                            <button type="button" t-attf-class="o_grg_sc_tab #{state.tab === 'json' ? 'active' : ''}" t-on-click="() => this.setTab('json')"><i class="fa fa-code me-1"/>JSON</button>
+                            <div class="ms-auto d-flex gap-1">
+                                <button t-if="state.tab !== 'json'" type="button" class="btn btn-sm btn-light" t-on-click="() => this.reloadFrame()" title="Reload"><i class="fa fa-refresh"/></button>
+                                <button type="button" class="btn btn-sm btn-light" t-on-click="() => this.toggleFull()" t-att-title="state.full ? 'Exit full screen' : 'Full screen'">
+                                    <i t-attf-class="fa #{state.full ? 'fa-compress' : 'fa-expand'}"/></button>
+                            </div>
+                        </div>
+                        <div t-if="state.tab === 'preview'" class="o_grg_sc_hint">Preview of the configuration you are editing<t t-if="state.dirty"> (with unsaved changes)</t>. Sales made here are not saved.</div>
+                        <div t-if="state.tab === 'designer'" class="o_grg_sc_hint">Changes you make here go into the draft right away. Click <b>Save version</b> to store them.</div>
+                        <iframe t-if="state.tab !== 'json'" t-ref="frame" class="o_grg_sc_frame" t-att-src="frameSrc" t-key="state.frameKey"/>
+                        <div t-else="" class="o_grg_sc_json">
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                <span t-if="state.jsonError" class="text-danger small"><i class="fa fa-times-circle me-1"/><t t-esc="state.jsonError"/></span>
+                                <span t-else="" class="text-success small"><i class="fa fa-check-circle me-1"/>Valid JSON</span>
+                                <div class="ms-auto d-flex gap-1">
+                                    <button type="button" class="btn btn-sm btn-light" t-on-click="() => this.formatJson()">Format</button>
+                                    <button type="button" class="btn btn-sm btn-light" t-on-click="() => this.copyJson()">Copy</button>
+                                    <button t-if="state.jsonError" type="button" class="btn btn-sm btn-light" t-on-click="() => this.resetJson()">Undo invalid edit</button>
+                                </div>
+                            </div>
+                            <textarea class="form-control o_grg_sc_textarea" spellcheck="false" t-att-value="state.jsonText" t-on-input="onJsonInput"/>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- apply dialog -->
+                <div t-if="state.apply" class="o_grg_sc_overlay" t-on-click.self="() => this.closeApply()">
+                    <div class="o_grg_sc_modal">
+                        <div class="o_grg_sc_mhead">
+                            <i class="fa fa-rocket me-2"/>
+                            <t t-if="info.can_apply">Apply version <t t-esc="state.apply.version"/> to <t t-esc="info.warehouse_name"/>?</t>
+                            <t t-else="">Warnings for version <t t-esc="state.apply.version"/></t>
+                            <button type="button" class="btn-close ms-auto" t-on-click="() => this.closeApply()"/>
+                        </div>
+                        <div class="o_grg_sc_mbody">
+                            <div t-if="state.apply.loading and !state.apply.warnings.length" class="text-muted"><i class="fa fa-circle-o-notch fa-spin me-2"/>Checking…</div>
+                            <t t-else="">
+                                <div class="small text-muted mb-2">
+                                    <t t-if="dangerCount"><b class="text-danger"><t t-esc="dangerCount"/> critical</b>, </t>
+                                    <t t-esc="warnCount"/> warning(s). Tick each one to confirm you have read it.
+                                </div>
+                                <t t-foreach="state.apply.warnings" t-as="w" t-key="w.code">
+                                    <div t-attf-class="o_grg_sc_w o_grg_sc_w_#{w.level}">
+                                        <div class="d-flex align-items-start gap-2">
+                                            <i t-attf-class="fa #{levelIcon(w.level)} mt-1"/>
+                                            <div class="flex-grow-1">
+                                                <div class="fw-semibold" t-esc="w.title"/>
+                                                <div t-if="w.detail" class="small" t-esc="w.detail"/>
+                                                <ul t-if="w.examples.length" class="small mb-0 ps-3">
+                                                    <li t-foreach="w.examples" t-as="ex" t-key="ex_index" t-esc="ex"/>
+                                                    <li t-if="w.count > w.examples.length" class="text-muted">…and <t t-esc="w.count - w.examples.length"/> more</li>
+                                                </ul>
+                                            </div>
+                                            <label t-if="w.level !== 'info' and info.can_apply" class="o_grg_sc_ack">
+                                                <input type="checkbox" t-att-checked="state.apply.acks[w.code]" t-on-change="() => this.toggleAck(w.code)"/> I understand
+                                            </label>
+                                        </div>
+                                    </div>
+                                </t>
+                            </t>
+                        </div>
+                        <div class="o_grg_sc_mfoot">
+                            <button t-if="info.can_apply and ackCount > 1" type="button" class="btn btn-sm btn-link me-auto" t-on-click="() => this.ackAll()">Tick all</button>
+                            <button type="button" class="btn btn-secondary" t-on-click="() => this.closeApply()">Cancel</button>
+                            <button t-if="info.can_apply" type="button" t-attf-class="btn #{dangerCount ? 'btn-danger' : 'btn-primary'}"
+                                    t-att-disabled="!allAcked or state.apply.loading" t-on-click="() => this.confirmApply()">
+                                <i t-if="state.apply.loading" class="fa fa-circle-o-notch fa-spin me-1"/>
+                                Make v<t t-esc="state.apply.version"/> live</button>
+                        </div>
+                    </div>
+                </div>
+            </t>
+        </div>
+    </t>
+</templates>

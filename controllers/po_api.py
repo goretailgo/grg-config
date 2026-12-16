@@ -201,3 +201,74 @@ class GrgPoApiController(http.Controller):
             shop_id = hreq.form.get('shop_id') or hreq.form.get('shopId') or hreq.headers.get('x-shop-id')
             return request.env['grg.bill.parser'].grg_parse_bill(files, shop_id=shop_id)
         return self._run(go)
+
+    # ---------------------------------------------------------- store configuration (per warehouse)
+    # Warehouses of the company with their live store-config version
+    @http.route(BASE + '/store-config/warehouses', methods=['GET'], **ROUTE)
+    def store_config_warehouses(self, **kw):
+        return self._run(lambda api, body: api.grg_store_config_warehouses())
+
+    # GET  ?warehouse_id=1[&version=3] -> live JSON (blank {} by default) or one saved version
+    # POST {"warehouse_id":1,"config":{...},"note":"..."} -> new version (not live); add "apply":true,"confirm":true to make it live
+    @http.route(BASE + '/store-config', methods=['GET', 'POST'], **ROUTE)
+    def store_config(self, warehouse_id=None, version=None, **kw):
+        if request.httprequest.method == 'POST':
+            return self._run(lambda api, body: api.grg_store_config_save_api(body), with_body=True)
+        return self._run(lambda api, body: api.grg_store_config_get(warehouse_id, version))
+
+    @http.route(BASE + '/store-config/versions', methods=['GET'], **ROUTE)
+    def store_config_versions(self, warehouse_id=None, limit=20, **kw):
+        return self._run(lambda api, body: api.grg_store_config_versions(warehouse_id, limit))
+
+    # {"warehouse_id":1,"version":3} -> 409 + warnings; add "confirm":true to make it live
+    @http.route(BASE + '/store-config/apply', methods=['POST'], **ROUTE)
+    def store_config_apply(self, **kw):
+        return self._run(lambda api, body: api.grg_store_config_apply_api(body), with_body=True)
+
+    # ---------------------------------------------------------- products (no PO)
+    # GET ?product_tmpl_id=12 | ?product_id=34 | ?barcode=3000000000034
+    @http.route(BASE + '/product', methods=['GET'], **ROUTE)
+    def product_get(self, **kw):
+        q = {k: kw.get(k) for k in ('product_tmpl_id', 'product_id', 'barcode', 'warehouse_id')}
+        return self._run(lambda api, body: api.grg_product_get(q))
+
+    @http.route(BASE + '/product-create', methods=['POST'], **ROUTE)
+    def product_create(self, **kw):
+        return self._run(lambda api, body: api.grg_product_create(body), with_body=True)
+
+    @http.route(BASE + '/product-update', methods=['POST', 'PUT'], **ROUTE)
+    def product_update(self, **kw):
+        return self._run(lambda api, body: api.grg_product_update(body), with_body=True)
+
+    # "delete" = archive; {"restore": true} brings it back
+    @http.route(BASE + '/product-archive', methods=['POST'], **ROUTE)
+    def product_archive(self, **kw):
+        return self._run(lambda api, body: api.grg_product_archive(body), with_body=True)
+
+    # stock count: {"warehouse_id": 1, "items": [{"barcode": "...", "quantity": 25}, {"product_id": 7, "add": -2}]}
+    @http.route(BASE + '/product-stock', methods=['POST'], **ROUTE)
+    def product_stock(self, **kw):
+        return self._run(lambda api, body: api.grg_product_stock(body), with_body=True)
+
+    # ---------------------------------------------------------- POS categories
+    # GET ?category_id=3 | ?name=Shirts (one, with children) | ?q=shi&parent_id=0 (list)
+    @http.route(BASE + '/category', methods=['GET'], **ROUTE)
+    def category_get(self, **kw):
+        q = {k: kw.get(k) for k in ('category_id', 'name', 'q', 'parent_id')}
+        return self._run(lambda api, body: api.grg_category_get(q))
+
+    # POST {"category_ids":[3,7,9],"include_children":false} | GET ?category_ids=3,7,9&include_children=1
+    @http.route(BASE + '/category-by-ids', methods=['GET', 'POST'], **ROUTE)
+    def category_by_ids(self, **kw):
+        if request.httprequest.method == 'GET':
+            q = {k: kw.get(k) for k in ('category_ids', 'include_children')}
+            return self._run(lambda api, body: api.grg_category_by_ids(q))
+        return self._run(lambda api, body: api.grg_category_by_ids(body), with_body=True)
+
+    @http.route(BASE + '/category-create', methods=['POST'], **ROUTE)
+    def category_create(self, **kw):
+        return self._run(lambda api, body: api.grg_category_create(body), with_body=True)
+
+    @http.route(BASE + '/category-delete', methods=['POST'], **ROUTE)
+    def category_delete(self, **kw):
+        return self._run(lambda api, body: api.grg_category_delete(body), with_body=True)

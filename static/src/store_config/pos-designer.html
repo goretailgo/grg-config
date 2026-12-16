@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>POS Designer</title>
+<style>
+:root{--bg:#f3f1ec;--panel:#fff;--ink:#1d2433;--mute:#6b7385;--line:#dcd8cf;--brand:#1f4e5f;--accent:#e8a21a;--danger:#b3372f;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#141a22;--panel:#1d2530;--ink:#e8ebf1;--mute:#98a2b5;--line:#2f3a49;--brand:#5fb0c9;--accent:#f0b13a;--danger:#e5776f;color-scheme:dark}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+button,input{font:inherit;color:inherit}
+header{display:flex;flex-direction:column;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.hrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hrow.stores #store,#pt{flex:1;min-width:140px}
+header h1{font-size:17px;margin:0 auto 0 0}
+.btn{border:1px solid var(--line);background:var(--panel);padding:9px 14px;border-radius:8px;cursor:pointer;min-height:40px}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.danger{color:var(--danger)}
+.btn:focus-visible,.tab:focus-visible,.card:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+main{flex:1;display:flex;min-height:0}
+.stage{flex:1;overflow:auto;padding:14px}
+.stage-head{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.stage-head h2{margin:0 auto 0 0;font-size:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--c,var(--brand));border-radius:8px;padding:12px;text-align:left;cursor:pointer;min-height:86px;display:flex;flex-direction:column;justify-content:space-between}
+.card b{font-weight:600}.card span{color:var(--mute)}
+.card.add{border-style:dashed;border-left-width:1px;align-items:center;justify-content:center;color:var(--mute)}
+.empty{color:var(--mute);padding:24px 0}
+.tabs{width:170px;flex:none;background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:10px;display:flex;flex-direction:column;gap:6px;padding-right:calc(10px + env(safe-area-inset-right))}
+.tab{border:1px solid var(--line);background:transparent;border-radius:8px 0 0 8px;padding:12px 10px;text-align:left;cursor:pointer;border-right:6px solid var(--c,var(--brand));display:flex;justify-content:space-between;gap:6px}
+.tab[aria-selected=true]{background:var(--c,var(--brand));color:#fff;border-color:transparent}
+.tab small{opacity:.7}
+.tab.add{border-right-width:1px;border-style:dashed;color:var(--mute)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);padding:18px;width:min(92vw,420px);max-height:90vh;overflow:auto}
+dialog::backdrop{background:#0008}
+dialog h3{margin:0 0 12px}label{display:block;margin:10px 0 4px;color:var(--mute);font-size:13px}
+input[type=text],input[type=number]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.sw{display:flex;gap:8px;flex-wrap:wrap}.sw button{width:34px;height:34px;border-radius:50%;border:3px solid transparent;background:var(--c);cursor:pointer}
+.sw button[aria-pressed=true]{border-color:var(--ink)}
+.vrow{border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px;background:var(--panel)}.vgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 8px;margin-top:4px}.arow{display:grid;grid-template-columns:1fr 1fr 40px;gap:6px;margin-bottom:6px}.arow input{margin:0}.arm{padding:0;min-height:40px}.addattr{width:100%;margin-bottom:8px}.trow{display:flex;gap:8px;align-items:center}.trow select{flex:1;min-width:0}.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px 8px;margin-bottom:6px}.fgrid label{margin:0;font-size:12px}.fgrid input{margin-top:3px}.frow{display:grid;grid-template-columns:1fr auto 40px;gap:6px;align-items:center;margin-bottom:6px}.frow .pos{display:flex;gap:6px;align-items:center;margin:0;color:var(--ink);font-size:13px;white-space:nowrap}.frow .pos input{width:18px;height:18px;margin:0}.frow input{margin:0}.vgrid label{margin:0;font-size:12px}.vgrid input{margin-top:3px}.vdel{margin-top:8px;width:100%}#addv{margin-top:12px;width:100%}
+.err{color:var(--danger);margin:10px 0 0;font-size:13px}.hint{margin:6px 0 0;color:var(--mute);font-size:13px}#store{font:inherit;color:var(--ink);border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;min-height:40px;max-width:100%}
+.chk{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15px;margin-top:14px}.chk input{width:20px;height:20px}
+.row{display:flex;gap:8px;margin-top:16px}.row .grow{margin-right:auto}
+#toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+@media (max-width:560px){.tabs{width:120px}}
+</style></head><body>
+<header>
+  <div class="hrow"><h1>POS Designer</h1><button class="btn primary" id="save">Save design</button></div>
+  <div class="hrow stores"><select id="store" aria-label="Store"></select><button class="btn" id="editStore">Rename store</button><button class="btn" id="newStore">+ Store</button></div>
+</header>
+<main>
+  <section class="stage" aria-live="polite">
+    <div class="stage-head"><h2 id="catTitle"></h2>
+      <button class="btn" id="editCat">Edit category</button></div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Categories" aria-orientation="vertical"></nav>
+</main>
+
+<dialog id="dlg"><form id="f"><h3 id="dt"></h3>
+  <label for="n">Name</label><input type="text" id="n" required>
+  <div id="pw"><div id="ptw"><label for="pt">Product type</label><div class="trow"><select id="pt" aria-label="Product type"></select><button type="button" class="btn" id="pte">Edit</button><button type="button" class="btn" id="ptn">+ New type</button></div></div>
+  <div id="pc"><label for="p">Selling price</label><input type="number" id="p" min="0" step="0.01"><label for="cp">Cost price</label><input type="number" id="cp" min="0" step="0.01"></div>
+  <div id="vl"></div><button type="button" class="btn" id="addv">+ Add variant</button></div>
+  <div id="tw"><div id="tc"><label class="chk"><input type="checkbox" id="t"> Track count</label>
+  <div id="tf"><p class="hint">Stock is added when you create a purchase order.</p><label for="lw" id="lwl">Low count warning at</label><input type="number" id="lw" min="0" step="1"></div></div>
+  <div id="lvw"><p class="hint">Count -1 means the variant is not tracked. Stock is added when you create a purchase order.</p><label for="ls">Low count warning per variant</label><input type="number" id="ls" min="0" step="1"></div></div>
+  <div id="cw"><label>Colour</label><div class="sw" id="sw"></div></div>
+  <p id="err" class="err" role="alert" hidden></p>
+  <div class="row"><button type="button" class="btn danger grow" id="del">Delete</button>
+  <button type="button" class="btn" id="cancel">Cancel</button><button type="button" class="btn primary" id="apply">Apply</button></div>
+</form></dialog>
+<dialog id="ty"><h3 id="tyt">New product type</h3>
+  <label for="tyn">Type name</label><input type="text" id="tyn" placeholder="e.g. Garment" autocomplete="off">
+  <label>Variant fields</label><p class="hint" style="margin:0 0 6px">Tick the fields you want to show on the POS.</p><div id="tyf"></div><button type="button" class="btn addattr" id="tyaf">+ Add field</button>
+  <p id="tyerr" class="err" role="alert" hidden></p>
+  <div class="row"><button type="button" class="btn danger grow" id="tydel">Delete</button><button type="button" class="btn" id="tycancel">Cancel</button><button type="button" class="btn primary" id="tyok">Save type</button></div></dialog>
+<div id="toast" role="status"></div>
+
+<script>
+/* ---- Storage adapter: replace these two functions with Odoo calls later ----
+   Odoo plan: POST/GET /web/dataset/call_kw on a model such as pos.ui.layout (field: config_json). */
+/* ---- GRG bridge: inside the Odoo warehouse "Store Configuration" tab the JSON comes from / goes to Odoo ---- */
+const GRG=(()=>{const inFrame=window.parent!==window;let wait=null;
+  window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const d=e.data||{};
+    if(d.type==='grg-config'&&wait){const w=wait;wait=null;w(d)}});
+  return{inFrame,load(){if(!inFrame)return Promise.resolve(null);return new Promise(r=>{wait=r;parent.postMessage({type:'grg-ready',page:document.title},location.origin)})},
+    save(cfg){parent.postMessage({type:'grg-save',config:JSON.parse(JSON.stringify(cfg))},location.origin)}}})();
+const KEY='pos_layout_config_v1';
+let GRG_SEED=null;
+const Store={
+  async load(){if(GRG.inFrame){const d=await GRG.load();GRG_SEED=d.seed||null;return d.config&&Object.keys(d.config).length?d.config:(d.seed||null)}
+    try{const t=localStorage.getItem(KEY);if(t)return JSON.parse(t)}catch(e){}return null},
+  async save(cfg){if(GRG.inFrame){GRG.save(cfg);return true}try{localStorage.setItem(KEY,JSON.stringify(cfg));return true}catch(e){return false}}
+};
+const COLORS=['#1f4e5f','#c0562f','#6a4c93','#2e7d4f','#b8860b','#c2185b','#37474f','#0277bd'];
+const uid=()=>Math.random().toString(36).slice(2,9);
+let cfg={version:2,currency:'₹',stores:[]},S=null,cur=null,ctx=null,color=COLORS[0];
+const $=id=>document.getElementById(id);
+function norm(j){if(j&&Array.isArray(j.categories))j={version:2,currency:j.currency||'₹',stores:[{id:'main',name:'Main store',categories:j.categories}]};
+  if(j&&Array.isArray(j.stores))j.stores.forEach(s=>(s.categories||[]).forEach(k=>(k.products||[]).forEach(p=>{
+    if(p.sizes&&p.sizes.length&&!p.variants)p.variants=p.sizes.map(z=>({id:z,size:z,cost:typeof p.cost==='number'?p.cost:p.price,price:p.price}));delete p.sizes;
+    (p.variants||[]).forEach(v=>{if(!v.attrs){v.attrs=[];if(v.color)v.attrs.push({name:'Colour',value:v.color});if(v.size)v.attrs.push({name:'Size',value:v.size});delete v.color;delete v.size}})})));
+  return j}
+function sample(){return {version:1,currency:'₹',categories:[
+ {id:uid(),name:'Drinks',color:COLORS[0],products:[{id:uid(),odoo_id:null,name:'Masala Chai',price:30,cost:12},{id:uid(),odoo_id:null,name:'Cold Coffee',price:90,cost:40}]},
+ {id:uid(),name:'Snacks',color:COLORS[1],products:[{id:uid(),odoo_id:null,name:'Samosa',price:20,cost:8}]}]}}
+function toast(m){const t=$('toast');t.textContent=m;t.className='on';clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',1800)}
+function cardInfo(p){const m=cfg.currency+' ';
+  if(p.variants&&p.variants.length)return p.variants.length+' variants · from '+m+Math.min(...p.variants.map(v=>v.price))+(p.track?' · tracked':'');
+  return m+p.price+(typeof p.cost==='number'?' · cost '+m+p.cost:'')+(p.track?' · tracked':'')}
+function render(){
+  const ss=$('store');ss.innerHTML='';cfg.stores.forEach(s=>{const o=document.createElement('option');o.value=s.id;o.textContent=s.name;ss.appendChild(o)});ss.value=S.id;
+  const cats=S.categories,c=cats.find(x=>x.id===cur)||cats[0];cur=c?c.id:null;
+  const tabs=$('tabs');tabs.innerHTML='';
+  cats.forEach(k=>{const b=document.createElement('button');b.className='tab';b.role='tab';b.style.setProperty('--c',k.color);
+    b.setAttribute('aria-selected',k.id===cur);b.innerHTML='<span></span><small>'+k.products.length+'</small>';b.firstChild.textContent=k.name;
+    b.onclick=()=>{cur=k.id;render()};tabs.appendChild(b)});
+  const a=document.createElement('button');a.className='tab add';a.textContent='+ Category';a.onclick=()=>open('cat');tabs.appendChild(a);
+  $('catTitle').textContent=c?c.name:'No categories yet';$('editCat').hidden=!c;
+  const g=$('grid');g.innerHTML='';
+  if(!c){g.innerHTML='<p class="empty">Add your first category from the tabs on the right.</p>';return}
+  c.products.forEach(p=>{const b=document.createElement('button');b.className='card';b.style.setProperty('--c',c.color);
+    b.innerHTML='<b></b><span></span>';b.firstChild.textContent=p.name;b.lastChild.textContent=cardInfo(p);
+    b.onclick=()=>open('prod',p);g.appendChild(b)});
+  const ad=document.createElement('button');ad.className='card add';ad.textContent='+ Product';ad.onclick=()=>open('prod');g.appendChild(ad);
+}
+function open(kind,item){
+  const c=S.categories.find(x=>x.id===cur);
+  ctx={kind,item:kind==='cat'?(item||null):item||null,isNew:false};
+  if(kind==='cat'&&arguments.length===1){ctx.item=null}
+  if(kind==='cat'&&item==='edit'){ctx.item=c}
+  if(kind==='store'&&item==='edit'){ctx.item=S}
+  ctx.isNew=!ctx.item;
+  $('dt').textContent=(ctx.isNew?'New ':'Edit ')+({cat:'category',prod:'product',store:'store'})[kind];
+  $('n').value=ctx.item?ctx.item.name:'';
+  $('pw').hidden=kind!=='prod';$('tw').hidden=kind!=='prod';
+  const it=ctx.item&&kind==='prod'?ctx.item:null;$('t').checked=!!(it&&it.track);$('lw').value=it&&it.track?it.low:5;$('ls').value=it&&it.lowSize!=null?it.lowSize:2;fillTypeSelect(it&&it.typeId||'');const T=curType();vars=it&&it.variants&&T?it.variants.map(v=>({id:v.id,attrs:T.fields.map(n=>({name:n,value:getAttr(v,n)})),cost:v.cost,price:v.price,count:v.count==null?(it.track?0:-1):v.count})):[];renderVars();syncTf();$('cw').hidden=kind!=='cat';
+  $('p').value=ctx.item&&kind==='prod'?ctx.item.price:'';
+  $('cp').value=ctx.item&&kind==='prod'&&typeof ctx.item.cost==='number'?ctx.item.cost:'';
+  color=ctx.item&&kind==='cat'?ctx.item.color:COLORS[S.categories.length%COLORS.length];drawSw();
+  $('err').hidden=true;$('del').hidden=ctx.isNew||(kind==='store'&&cfg.stores.length<2);{const d=$('dlg');d.showModal?d.showModal():d.setAttribute('open','')}$('n').focus();
+}
+function syncTf(){$('tf').hidden=!$('t').checked}
+let vars=[];
+const allProducts=()=>cfg.stores.flatMap(s=>s.categories.flatMap(k=>k.products));
+const posOf=(t,n)=>!Array.isArray(t.pos)||t.pos.includes(n);
+const getAttr=(v,n)=>{const a=(v.attrs||[]).find(x=>x.name&&x.name.toLowerCase()===String(n).toLowerCase());return a&&a.value!=null?a.value:''};
+const curType=()=>cfg.types.find(t=>t.id===$('pt').value)||null;
+function fillTypeSelect(sel){const s=$('pt');s.innerHTML='';const o=document.createElement('option');o.value='';o.textContent='Simple product (no variants)';s.appendChild(o);
+  cfg.types.forEach(t=>{const x=document.createElement('option');x.value=t.id;x.textContent=t.name+' ('+t.fields.join(', ')+')';s.appendChild(x)});
+  s.value=cfg.types.some(t=>t.id===sel)?sel:''}
+function typeChanged(){const t=curType();
+  if(!t)vars=[];else vars.forEach(v=>{v.attrs=t.fields.map(n=>({name:n,value:getAttr(v,n),pos:posOf(t,n)}))});renderVars()}
+$('pt').onchange=typeChanged;
+function renderVars(){const L=$('vl'),T=curType();L.innerHTML='';
+  vars.forEach((v,i)=>{const r=document.createElement('div');r.className='vrow';
+    r.innerHTML='<div class="fgrid"></div><div class="vgrid"><label>Cost price<input type="number" data-k="cost" min="0" step="0.01"></label><label>Selling price<input type="number" data-k="price" min="0" step="0.01"></label><label>Count<input type="number" data-k="count" min="-1" step="1"></label></div><button type="button" class="btn danger vdel">Remove variant</button>';
+    const F=r.querySelector('.fgrid');
+    (T?T.fields:[]).forEach(n=>{const l=document.createElement('label');l.innerHTML='<span></span><input type="text" autocomplete="off">';l.firstChild.textContent=n;const inp=l.querySelector('input');
+      inp.value=getAttr(v,n);inp.oninput=()=>{const a=v.attrs.find(x=>x.name===n);if(a)a.value=inp.value;else v.attrs.push({name:n,value:inp.value});$('err').hidden=true};F.appendChild(l)});
+    r.querySelectorAll('.vgrid input').forEach(inp=>{const k=inp.dataset.k;inp.value=v[k]==null?'':v[k];inp.oninput=()=>{v[k]=inp.value;$('err').hidden=true}});
+    r.querySelector('.vdel').onclick=()=>{vars.splice(i,1);renderVars()};L.appendChild(r)});
+  $('pc').hidden=vars.length>0;$('tc').hidden=vars.length>0;$('lvw').hidden=!vars.length;
+  $('addv').hidden=!T;$('pte').hidden=!T;$('addv').textContent=vars.length?'+ Add another variant':'+ Add variant'}
+$('addv').onclick=()=>{const T=curType();if(!T)return;const first=!vars.length,last=vars[vars.length-1];
+  vars.push({id:uid(),attrs:T.fields.map(n=>({name:n,value:''})),cost:last?last.cost:$('cp').value,price:last?last.price:$('p').value,count:last?(+last.count<0?'-1':'0'):($('t').checked?'0':'-1')});
+  renderVars();const rs=$('vl').querySelectorAll('.vrow'),ins=rs[rs.length-1].querySelectorAll('.fgrid input');if(ins[0])ins[0].focus()};
+/* ---- product type editor ---- */
+let tyRows=[],tyEditing=null;
+const showTy=()=>{const d=$('ty');d.showModal?d.showModal():d.setAttribute('open','')},closeTy=()=>{const d=$('ty');d.close?d.close():d.removeAttribute('open')};
+function renderTy(){const F=$('tyf');F.innerHTML='';
+  tyRows.forEach((r,i)=>{const d=document.createElement('div');d.className='frow';d.innerHTML='<input type="text" placeholder="Field name, e.g. Size" aria-label="Field name" autocomplete="off"><label class="pos"><input type="checkbox"> Show on POS</label><button type="button" class="btn arm" aria-label="Remove field">×</button>';
+    const inp=d.querySelector('input[type=text]'),cb=d.querySelector('.pos input');inp.value=r.name;inp.oninput=()=>{r.name=inp.value;$('tyerr').hidden=true};cb.checked=r.pos!==false;cb.onchange=()=>{r.pos=cb.checked;$('tyerr').hidden=true};d.querySelector('.arm').onclick=()=>{tyRows.splice(i,1);renderTy()};F.appendChild(d)})}
+function openType(t){tyEditing=t;$('tyt').textContent=t?'Edit product type':'New product type';$('tyn').value=t?t.name:'';
+  tyRows=t?t.fields.map(n=>({old:n,name:n,pos:posOf(t,n)})):[{old:null,name:'',pos:true}];$('tydel').hidden=!t;$('tyerr').hidden=true;renderTy();showTy();$('tyn').focus()}
+$('ptn').onclick=()=>openType(null);$('pte').onclick=()=>{const t=curType();if(t)openType(t)};
+$('tyaf').onclick=()=>{tyRows.push({old:null,name:'',pos:true});renderTy();const ins=$('tyf').querySelectorAll('input');ins[ins.length-1].focus()};
+$('tycancel').onclick=closeTy;
+$('tyok').onclick=()=>{const err=m=>{$('tyerr').textContent=m;$('tyerr').hidden=false};
+  const name=$('tyn').value.trim(),rows=tyRows.map(r=>({old:r.old,name:r.name.trim(),pos:r.pos!==false})).filter(r=>r.name);
+  if(!name)return err('Enter a type name.');
+  if(!rows.length)return err('Add at least one variant field, for example Size.');
+  if(new Set(rows.map(r=>r.name.toLowerCase())).size<rows.length)return err('Field names must be different.');
+  if(!rows.some(r=>r.pos))return err('Tick at least one field to show on the POS.');
+  if(cfg.types.some(t=>t!==tyEditing&&t.name.toLowerCase()===name.toLowerCase()))return err('A type with this name already exists.');
+  const remap=v=>{v.attrs=rows.map(r=>({name:r.name,value:r.old?getAttr(v,r.old):'',pos:r.pos}))};
+  if(tyEditing){allProducts().filter(p=>p.typeId===tyEditing.id).forEach(p=>(p.variants||[]).forEach(remap));
+    if($('pt').value===tyEditing.id)vars.forEach(remap);
+    tyEditing.name=name;tyEditing.fields=rows.map(r=>r.name);tyEditing.pos=rows.filter(r=>r.pos).map(r=>r.name)}
+  else{tyEditing={id:uid(),name,fields:rows.map(r=>r.name),pos:rows.filter(r=>r.pos).map(r=>r.name)};cfg.types.push(tyEditing)}
+  persist();closeTy();fillTypeSelect(tyEditing.id);typeChanged()};
+$('tydel').onclick=()=>{if(!tyEditing)return;const n=allProducts().filter(p=>p.typeId===tyEditing.id).length;
+  if(n){$('tyerr').textContent=n+' product'+(n>1?'s use':' uses')+' this type. Change those products first.';$('tyerr').hidden=false;return}
+  cfg.types=cfg.types.filter(t=>t!==tyEditing);persist();closeTy();fillTypeSelect('');typeChanged()};
+function migrateTypes(c){c.types=Array.isArray(c.types)?c.types:[];
+  c.stores.forEach(s=>s.categories.forEach(k=>k.products.forEach(p=>{
+    if(p.variants&&p.variants.length&&!p.typeId){const f=[];p.variants.forEach(v=>(v.attrs||[]).forEach(a=>{if(a.name&&!f.some(x=>x.toLowerCase()===a.name.toLowerCase()))f.push(a.name)}));if(!f.length)f.push('Option');
+      let t=c.types.find(t=>t.fields.length===f.length&&t.fields.every((x,i)=>x.toLowerCase()===f[i].toLowerCase()));
+      if(!t){t={id:uid(),name:f.join(' / '),fields:f};c.types.push(t)}
+      p.typeId=t.id;p.variants.forEach(v=>{v.attrs=t.fields.map(n=>({name:n,value:getAttr(v,n),pos:true}))})}})))}
+$('t').onchange=syncTf;
+function showErr(m){const e=$('err');e.textContent=m;e.hidden=false}
+function closeDlg(){const d=$('dlg');d.close?d.close():d.removeAttribute('open')}
+function persist(){Store.save(cfg).catch(()=>{})}
+function drawSw(){const s=$('sw');s.innerHTML='';COLORS.forEach(k=>{const b=document.createElement('button');b.type='button';b.style.setProperty('--c',k);
+  b.setAttribute('aria-label','Colour '+k);b.setAttribute('aria-pressed',k===color);b.onclick=()=>{color=k;drawSw()};s.appendChild(b)})}
+$('editCat').onclick=()=>open('cat','edit');
+$('cancel').onclick=()=>closeDlg();
+function applyDlg(){
+  const name=$('n').value.trim();if(!name)return;
+  if(ctx.kind==='store'){if(ctx.isNew){const n={id:uid(),name,categories:[]};cfg.stores.push(n);S=n;cur=null}else ctx.item.name=name;closeDlg();persist();render();return}
+  if(ctx.kind==='cat'){
+    if(ctx.isNew){const k={id:uid(),name,color,products:[]};S.categories.push(k);cur=k.id}
+    else{ctx.item.name=name;ctx.item.color=color}
+  }else{
+    const c=S.categories.find(x=>x.id===cur);
+    const norm1=x=>x.replace(/\s+/g,' ').trim().toLowerCase(),nk=norm1(name);
+    for(const k of S.categories)for(const q of k.products)if(q!==ctx.item&&norm1(q.name)===nk){showErr('"'+q.name+'" already exists in '+k.name+'. Use a different name.');return}
+    let price=0,cost=0,variants=[];
+    const T=curType();
+    if(T&&!vars.length){showErr('Add at least one variant, or choose Simple product.');return}
+    if(vars.length){const seen=new Set();
+      for(const v of vars){const at=T.fields.map(n=>({name:n,value:String(getAttr(v,n)).trim(),pos:posOf(T,n)}));
+        if(at.some(a=>!a.value)){showErr('Fill every field ('+T.fields.join(', ')+') for each variant.');return}
+        if(v.cost===''||v.cost==null||!(+v.cost>=0)){showErr('Enter the cost price for every variant (0 if none).');return}
+        if(v.price===''||v.price==null||!(+v.price>=0)){showErr('Enter the selling price for every variant.');return}
+        if(String(v.count).trim()===''){showErr('Enter the count for every variant (use -1 if not tracked).');return}
+        if(!Number.isInteger(+v.count)||+v.count<-1){showErr('Count must be a whole number, or -1 if not tracked.');return}
+        const key=at.map(a=>a.value.toLowerCase()).join('|');if(seen.has(key)){showErr('Two variants have the same '+T.fields.join(' / ').toLowerCase()+'.');return}seen.add(key);
+        variants.push({id:v.id,attrs:at,cost:+v.cost,price:+v.price,count:+v.count})}
+      price=Math.min(...variants.map(v=>v.price));cost=Math.min(...variants.map(v=>v.cost))}
+    else{const cps=$('cp').value.trim();if(cps===''||!(+cps>=0)){showErr('Enter the cost price (use 0 if there is no cost).');return}
+      cost=+cps;price=parseFloat($('p').value)||0}
+    const tr=vars.length?variants.some(v=>v.count>=0):$('t').checked,lw=vars.length?0:Math.max(0,parseInt($('lw').value)||0),lsz=Math.max(0,parseInt($('ls').value)||0);
+    if(ctx.isNew)c.products.push({id:uid(),odoo_id:null,name,price,cost,variants,typeId:vars.length?T.id:'',track:tr,low:lw,lowSize:lsz});else{Object.assign(ctx.item,{name,price,cost,variants,typeId:vars.length?T.id:'',track:tr,low:lw,lowSize:lsz})}
+  }
+  closeDlg();persist();render();
+}
+['n','p','cp'].forEach(i=>$(i).addEventListener('input',()=>{$('err').hidden=true}));
+$('apply').onclick=applyDlg;
+$('f').onsubmit=e=>{e.preventDefault();applyDlg()};
+['n','p'].forEach(i=>$(i).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();applyDlg()}}));
+$('del').onclick=()=>{
+  if(ctx.kind==='store'){cfg.stores=cfg.stores.filter(x=>x!==S);S=cfg.stores[0];cur=null}
+  else if(ctx.kind==='cat')S.categories=S.categories.filter(k=>k!==ctx.item);
+  else{const c=S.categories.find(x=>x.id===cur);c.products=c.products.filter(p=>p!==ctx.item)}
+  closeDlg();persist();render();
+};
+$('save').onclick=async()=>toast(await Store.save(cfg)?(GRG.inFrame?'Kept in the draft. Use "Save version" above to store it.':'Design saved. The POS app will use it.'):'Could not save. Please try again.');
+if(GRG.inFrame)$('save').textContent='Keep changes';
+$('store').onchange=()=>{S=cfg.stores.find(s=>s.id===$('store').value);cur=null;render()};
+$('editStore').onclick=()=>open('store','edit');$('newStore').onclick=()=>open('store');
+(async()=>{let c=norm(await Store.load());if(!c||!Array.isArray(c.stores)||!c.stores.length)c=norm(GRG.inFrame&&GRG_SEED?GRG_SEED:sample());cfg=c;migrateTypes(cfg);S=cfg.stores[0];render()})();
+</script></body></html>
