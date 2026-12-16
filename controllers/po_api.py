@@ -9,6 +9,8 @@ import json
 import logging
 import re
 
+import psycopg2
+
 from odoo import http
 from odoo.exceptions import AccessDenied, AccessError, MissingError, UserError, ValidationError
 from odoo.http import request
@@ -86,6 +88,7 @@ class GrgPoApiController(http.Controller):
             body = self._json_body() if with_body else None
             api = self._api_env(body if company_from_body else None)
             result = fn(api, body)
+            request.env.flush_all()
             status = result.pop('_status', 200) if isinstance(result, dict) else 200
             return self._json(result, status=status)
         except AuthFailed as e:
@@ -101,6 +104,9 @@ class GrgPoApiController(http.Controller):
         except (UserError, ValidationError) as e:
             request.env.cr.rollback()
             return self._json({'success': False, 'error': str(e.args[0])}, status=400)
+        except psycopg2.IntegrityError as e:
+            request.env.cr.rollback()
+            return self._json({'success': False, 'error': str(e).strip().splitlines()[0]}, status=400)
 
     # -------------------------------------------------------------- routes
     # Print label by barcode (n8n print-label): ?barcode=<BARCODE> -> product + 50x30 ZPL + PNG preview

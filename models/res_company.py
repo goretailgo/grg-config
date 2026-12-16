@@ -315,3 +315,17 @@ class ResCompany(models.Model):
 
     def action_grg_reset_po_template(self):
         self.write({'grg_po_template': _dump(DEFAULT_PO_TEMPLATE)})
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        companies = super().create(vals_list)
+        companies._grg_ensure_warehouse()
+        return companies
+
+    def _grg_ensure_warehouse(self):
+        """Odoo 19 gives a new company no warehouse, so its POs get no 'Deliver To'. Create one
+        (name/code/address from the company) for any company that has none at all."""
+        Warehouse = self.env['stock.warehouse'].sudo().with_context(active_test=False)
+        for company in self:
+            if not Warehouse.search_count([('company_id', '=', company.id)]):
+                Warehouse.create({'company_id': company.id})

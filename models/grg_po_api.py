@@ -282,12 +282,24 @@ class GrgPoApi(models.AbstractModel):
                     "contacts. Create the vendor in Odoo first, or give this user the 'Contact Creation' right.",
                     kind='GST' if kind == 'gst' else 'mobile', key=key, user=self.env.user.name))
 
-        po = self.env['purchase.order'].create({
+        po_vals = {
             'partner_id': partner.id,
             'partner_ref': bill_number,
             'note': notes,
             'company_id': company.id,
-        })
+        }
+        PO = self.env['purchase.order']
+        if 'picking_type_id' in PO._fields:
+            picking_type = PO._get_picking_type(company.id)
+            if not picking_type:
+                company._grg_ensure_warehouse()
+                picking_type = PO._get_picking_type(company.id)
+            if not picking_type:
+                raise UserError(_(
+                    "Company %(company)s has no active Receipts operation type ('Deliver To'). "
+                    "Unarchive its warehouse or its Receipts type.", company=company.name))
+            po_vals['picking_type_id'] = picking_type.id
+        po = PO.create(po_vals)
         return {
             'success': True,
             'po_id': po.id,
