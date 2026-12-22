@@ -205,7 +205,10 @@ class GrgPoApiController(http.Controller):
                 for fs in hreq.files.getlist(field):
                     files.append((field, fs.filename, fs.mimetype, fs.read()))
             shop_id = hreq.form.get('shop_id') or hreq.form.get('shopId') or hreq.headers.get('x-shop-id')
-            return request.env['grg.bill.parser'].grg_parse_bill(files, shop_id=shop_id)
+            # bill_type=mobile (form field, ?bill_type= or X-Bill-Type header) -> mobile-shop bills with IMEIs;
+            # missing -> garment bills as before
+            bill_type = hreq.form.get('bill_type') or hreq.args.get('bill_type') or hreq.headers.get('x-bill-type')
+            return request.env['grg.bill.parser'].grg_parse_bill(files, shop_id=shop_id, bill_type=bill_type)
         return self._run(go)
 
     # ---------------------------------------------------------- store configuration (per warehouse)
@@ -237,6 +240,11 @@ class GrgPoApiController(http.Controller):
     def product_get(self, **kw):
         q = {k: kw.get(k) for k in ('product_tmpl_id', 'product_id', 'barcode', 'warehouse_id')}
         return self._run(lambda api, body: api.grg_product_get(q))
+
+    # POST {"product_tmpl_ids":[..],"product_ids":[..],"barcodes":[..],"warehouse_id":1,"include_variants":true}
+    @http.route(BASE + '/product-bulk', methods=['POST'], **ROUTE)
+    def product_bulk(self, **kw):
+        return self._run(lambda api, body: api.grg_product_bulk(body), with_body=True)
 
     @http.route(BASE + '/product-create', methods=['POST'], **ROUTE)
     def product_create(self, **kw):

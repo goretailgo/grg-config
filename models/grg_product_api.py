@@ -303,6 +303,87 @@ class GrgPoApi(models.AbstractModel):
             out = {'warehouse_id': wh.id, 'warehouse_name': wh.name}
         return dict(self._grg_product_dict(tmpl), success=True, **out)
 
+    # ------------------------------------------------------------ BULK GET
+    @api.model
+    def _grg_id_list(self, raw, name):
+        if raw in (None, '', []):
+            return []
+        if isinstance(raw, (int, float, str)):
+            raw = [x for x in str(raw).replace(';', ',').split(',') if x.strip()]
+        if not isinstance(raw, (list, tuple)):
+            raise UserError(_('%s must be a list, e.g. [12, 15, 31]', name))
+        out, bad = [], []
+        for x in raw:
+            try:
+                i = int(str(x).strip())
+            except (TypeError, ValueError):
+                bad.append(str(x))
+                continue
+            if i not in out:
+                out.append(i)
+        if bad:
+            raise UserError(_('%(name)s must be numbers (bad: %(bad)s)', name=name, bad=', '.join(bad)))
+        return out
+
+    @api.model
+    def grg_product_bulk(self, body):
+        """Many products in one call: {"product_tmpl_ids": [..], "product_ids": [..variant ids..],
+        "barcodes": [..], "warehouse_id": 1, "include_variants": true}. Read in one batch (no query per product)."""
+        t0 = time.time()
+        body = body if isinstance(body, dict) else {}
+        env = self._grg_penv()
+        tmpl_ids = self._grg_id_list(body.get('product_tmpl_ids'), 'product_tmpl_ids')
+        var_ids = self._grg_id_list(body.get('product_ids'), 'product_ids')
+        raw_bc = body.get('barcodes') or []
+        if isinstance(raw_bc, str):
+            raw_bc = raw_bc.split(',')
+        barcodes = list(dict.fromkeys(b for b in (_txt(x) for x in raw_bc) if b))
+        if not (tmpl_ids or var_ids or barcodes):
+            raise UserError(_('Send product_tmpl_ids, product_ids (variant ids) or barcodes as a list'))
+        if len(tmpl_ids) + len(var_ids) + len(barcodes) > 500:
+            raise UserError(_('At most 500 ids and barcodes per call'))
+        with_variants = _bool(body.get('include_variants'), True)
+        scope = ['|', ('company_id', '=', False), ('company_id', '=', env.company.id)]
+        ctx = {'active_test': False}
+        out = {}
+        if body.get('warehouse_id') not in (None, ''):
+            wh = self._grg_stock_warehouse(env, body['warehouse_id'])
+            ctx['warehouse_id'] = wh.id
+            out = {'warehouse_id': wh.id, 'warehouse_name': wh.name}
+        Tmpl = env['product.template'].with_context(**ctx)
+        Prod = env['product.product'].with_context(**ctx)
+        tmpls = Tmpl.search(scope + [('id', 'in', tmpl_ids)]) if tmpl_ids else Tmpl
+        vars_ = Prod.search(scope + [('id', 'in', var_ids)]) if var_ids else Prod
+        bc_vars = Prod.search(scope + [('barcode', 'in', barcodes)]) if barcodes else Prod
+        # one recordset in request order -> Odoo reads every field (and stock) for all of them in batch
+        order = [t for t in tmpl_ids if t in set(tmpls.ids)]
+        by_var = {v.id: v.product_tmpl_id.id for v in vars_}
+        by_bc = {v.barcode: v.product_tmpl_id.id for v in bc_vars}
+        for t in [by_var[i] for i in var_ids if i in by_var] + [by_bc[b] for b in barcodes if b in by_bc]:
+            if t not in order:
+                order.append(t)
+        records = Tmpl.browse(order)
+        records.mapped('product_variant_ids')  # prefetch variants of all templates at once
+        products = []
+        for t in records:
+            d = self._grg_product_dict(t)
+            if not with_variants:
+                d.pop('variants', None)
+            products.append(d)
+        return dict(out, **{
+            'success': True,
+            'count': len(products),
+            'products': products,
+            'variant_map': {str(i): by_var[i] for i in var_ids if i in by_var},
+            'barcode_map': {b: by_bc[b] for b in barcodes if b in by_bc},
+            'not_found': {
+                'product_tmpl_ids': [i for i in tmpl_ids if i not in set(tmpls.ids)],
+                'product_ids': [i for i in var_ids if i not in by_var],
+                'barcodes': [b for b in barcodes if b not in by_bc],
+            },
+            'duration_ms': int((time.time() - t0) * 1000),
+        })
+
     # ------------------------------------------------------------ CREATE
     @api.model
     def grg_product_create(self, body):

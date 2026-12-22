@@ -580,7 +580,8 @@ class GrgPoApi(models.AbstractModel):
                 'name': str(p['product_name']).strip(),
                 'category_name': p.get('category_name'),
                 'pos_category_id': p.get('pos_category_id'),
-                'gst': float(p.get('gst_percent') or 5),
+                # missing GST % -> 5 (garment default); an explicit 0 means no tax (margin-scheme / tax-inclusive bills)
+                'gst': 5.0 if p.get('gst_percent') in (None, '') else num(p['gst_percent'], 'products[%s].gst_percent' % pi),
                 'hsn': p.get('hsn_code'),
                 'cost': top_cost,
                 'selling': top_sell,
@@ -633,6 +634,9 @@ class GrgPoApi(models.AbstractModel):
             Tax = env['account.tax']
             tax_by_gst = {}
             for g in {p['gst'] for p in products}:
+                if not g:  # 0 % (tax-inclusive / margin-scheme bills): no tax on the PO line
+                    tax_by_gst[g] = False
+                    continue
                 cands = Tax.search([('amount', '=', g), ('type_tax_use', '=', 'purchase'),
                                     *Tax._check_company_domain(company)], order='sequence, id')
                 best = cands.filtered(lambda t: t.company_id == company)[:1] or cands[:1]
