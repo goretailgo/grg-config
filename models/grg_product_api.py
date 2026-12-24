@@ -150,36 +150,58 @@ class GrgPoApi(models.AbstractModel):
         return tmpl.env['product.product']
 
     @api.model
-    def _grg_set_variant_prices(self, tmpl, rows, base_price):
-        """rows: [(variant, selling)]. Odoo variant price = template price + price_extra of its values,
-        so a different selling price is put on the variant's Size value (or its only attribute).
+    def _grg_set_variant_prices(self, tmpl, rows, rebase=False):
+        """rows: [(variant, selling)]. Odoo variant price = template price + price_extra of its values.
+
+        rebase: no product-level price was sent, so the template price becomes the lowest variant price.
+        A price difference goes on the Size value; without Size (or when one Size has two prices) on the
+        attribute that can hold it: IMEI / serial first, then the one with the most values.
         Returns warnings for prices that could not be set exactly."""
-        warnings = []
+        rows = list({var: sell for var, sell in rows if sell is not None}.items())
+        if not rows:
+            return []
+        off = lambda x: abs(x) > 0.005
+        if rebase and (all(off(sell - tmpl.list_price) for _v, sell in rows)
+                       or any(off(sell - var.lst_price) for var, sell in rows)):
+            tmpl.list_price = min(sell for _v, sell in rows)
+        if not any(off(sell - var.lst_price) for var, sell in rows):
+            return []
         lines = tmpl.attribute_line_ids
-        size_line = lines.filtered(lambda l: (l.attribute_id.name or '').strip().lower() == 'size')[:1]
-        line = size_line or (lines if len(lines) == 1 else lines.browse())
-        wanted = {}
-        for var, sell in rows:
-            if sell is None:
-                continue
-            extra = sell - (base_price or 0.0)
-            if not line:
-                if abs(extra) > 0.001:
-                    warnings.append(_('%s: selling price %s not set (variant prices need a "Size" attribute)',
-                                      var.display_name, _n(sell)))
-                continue
-            ptav = var.product_template_attribute_value_ids.filtered(lambda x: x.attribute_line_id == line)[:1]
-            if not ptav:
-                continue
-            if ptav.id in wanted and abs(wanted[ptav.id] - extra) > 0.001:
-                warnings.append(_('%s: selling price %s conflicts with another variant that has %s; kept %s',
-                                  var.display_name, _n(sell), ptav.name, _n((base_price or 0) + wanted[ptav.id])))
-                continue
-            wanted[ptav.id] = extra
-        for ptav in tmpl.env['product.template.attribute.value'].browse(list(wanted)):
-            if abs(ptav.price_extra - wanted[ptav.id]) > 0.001:
-                ptav.price_extra = wanted[ptav.id]
-        return warnings
+        if not lines:
+            tmpl.list_price = rows[-1][1]
+            return []
+
+        asked = {var.id for var, _s in rows}
+        others = tmpl.product_variant_ids.filtered(lambda x: x.id not in asked)
+
+        def plan(line):
+            """-> ({ptav: price_extra}, every asked price fits, prices of other variants change)"""
+            wanted, fits = {}, True
+            for var, sell in rows:
+                ptavs = var.product_template_attribute_value_ids
+                ptav = ptavs.filtered(lambda x: x.attribute_line_id == line)[:1]
+                if not ptav:
+                    fits = False
+                    continue
+                extra = sell - tmpl.list_price - sum((ptavs - ptav).mapped('price_extra'))
+                fits = fits and not (ptav in wanted and off(wanted[ptav] - extra))
+                wanted[ptav] = extra
+            changed = {x.id for x, extra in wanted.items() if off(x.price_extra - extra)}
+            return wanted, fits, any(changed & set(o.product_template_attribute_value_ids.ids) for o in others)
+
+        name = lambda l: (l.attribute_id.name or '').strip().lower()
+        ordered = lines.sorted(lambda l: (name(l) != 'size', not ('imei' in name(l) or 'serial' in name(l)),
+                                          -len(l.value_ids), l.id))
+        plans = [(line, *plan(line)) for line in ordered]
+        best = next((p for p in plans if p[2] and name(p[0]) == 'size'), None) \
+            or next((p for p in plans if p[2] and not p[3]), None) \
+            or next((p for p in plans if p[2]), None) or plans[0]
+        for ptav, extra in best[1].items():
+            if off(ptav.price_extra - extra):
+                ptav.price_extra = extra
+        return [_('%(p)s: selling price %(s)s could not be set, saved as %(n)s (its attribute values are shared with '
+                  'variants that have another price)', p=var.display_name, s=_n(sell), n=_n(round(var.lst_price, 2)))
+                for var, sell in rows if off(sell - var.lst_price)]
 
     @api.model
     def _grg_product_dict(self, tmpl):
@@ -510,7 +532,7 @@ class GrgPoApi(models.AbstractModel):
                 extra = tmpl.product_variant_ids - keep
                 if extra:
                     extra.write({'active': False})
-                warnings += self._grg_set_variant_prices(tmpl, rows, sell)
+                warnings += self._grg_set_variant_prices(tmpl, rows, rebase=sell is None)
             else:
                 var = tmpl.product_variant_ids[:1]
                 if not var.barcode and auto_barcode:
@@ -671,7 +693,7 @@ class GrgPoApi(models.AbstractModel):
             for var, bc in new_bc:
                 var.barcode = bc
             if var_rows:
-                warnings += self._grg_set_variant_prices(tmpl, var_rows, tmpl.list_price)
+                warnings += self._grg_set_variant_prices(tmpl, var_rows)
         except AccessError as e:
             raise AccessError('%s\n\n%s' % (e.args[0], RIGHTS_HINT))
         out = self._grg_product_dict(tmpl)

@@ -814,7 +814,6 @@ class GrgPoApi(models.AbstractModel):
                     raise UserError(_('No product.product for template %s (%s)', t.id, p['name']))
                 ptav_by_val = {x.product_attribute_value_id.id: x for x in t.attribute_line_ids.product_template_value_ids}
                 for v in p['variants']:
-                    v['ptav_by_val'] = ptav_by_val
                     if not v['value_ids']:
                         if len(cands) > 1:
                             raise UserError(_(
@@ -847,11 +846,9 @@ class GrgPoApi(models.AbstractModel):
                 if junk:
                     junk.write({'active': False})
 
-            # ---------------- variant barcode / cost + per-variant selling price (price_extra)
+            # ---------------- variant barcode / cost
             for p in products:
                 meta = tmpl_meta[p['name']]
-                t = meta['tmpl']
-                single_line = t.attribute_line_ids[:1] if len(t.attribute_line_ids) == 1 else None
                 for v in p['variants']:
                     var = v['variant']
                     vals = {}
@@ -864,20 +861,29 @@ class GrgPoApi(models.AbstractModel):
                     if vals:
                         var.write(vals)
                     v['barcode'] = var.barcode or None
-                    if v['selling'] is None:
-                        continue  # no selling price sent: the variant price is left as it is
-                    base = p['selling'] if p['selling'] is not None else t.list_price
-                    for a, aid, val_id in zip(v['attributes'], v['attr_ids'], v['value_ids']):
-                        # the price difference sits on the Size value (or on the only attribute of the product)
-                        if lc(a['name']) != 'size' and not (single_line and single_line.attribute_id.id == aid):
-                            continue
-                        ptav = v['ptav_by_val'].get(val_id)
-                        extra = v['selling'] - base
-                        if ptav and ptav.price_extra != extra:
-                            ptav.price_extra = extra
-                            if not meta['is_new'] and 'variant_selling_price' not in meta['updated']:
-                                meta['updated'].append('variant_selling_price')
-                        break
+
+            # ---------------- selling prices: per product name, on the template + variant price_extra
+            warnings = []
+            for name, meta in tmpl_meta.items():
+                t = meta['tmpl']
+                rows = [(v['variant'], v['selling']) for p in groups[name] for v in p['variants']]
+                priced = {var.id for var, sell in rows if sell is not None}
+                if meta['is_new']:
+                    rebase = groups[name][0]['selling'] is None
+                    if rebase and not priced:
+                        warnings.append(_('%(p)s: no selling_price sent, saved with the Odoo default %(n)s',
+                                          p=name, n=_n(t.list_price)))
+                else:
+                    # variant prices only: the product price follows when every active variant was sent
+                    rebase = all(p['selling'] is None for p in groups[name]) and \
+                        set(t.product_variant_ids.ids) <= priced
+                before = (t.list_price, {var.id: var.lst_price for var, _s in rows})
+                warnings += self._grg_set_variant_prices(t, rows, rebase=rebase)
+                if not meta['is_new']:
+                    if t.list_price != before[0] and 'selling_price' not in meta['updated']:
+                        meta['updated'].append('selling_price')
+                    if any(var.lst_price != before[1][var.id] for var, _s in rows):
+                        meta['updated'].append('variant_selling_price')
 
             # ---------------- PO lines (same variant aggregated)
             date_planned = fields.Datetime.to_string(
@@ -969,10 +975,12 @@ class GrgPoApi(models.AbstractModel):
                     'attributes': v['attributes'],
                     'quantity': _n(v['quantity']),
                     'cost_price': _n(v['cost']),
-                    'selling_price': _n(v['selling']),
+                    # the price really saved in Odoo, not an echo of the request
+                    'selling_price': _n(round(v['variant'].lst_price, 2)) if v['selling'] is not None else None,
                     'po_line_id': line_id_by_variant.get(v['variant'].id),
                 } for v in p['variants']],
             } for p in products],
+            'warnings': warnings,
             'stats': {'duration_ms': int((time.time() - t0) * 1000)},
             'message': ('PO %s updated: %s line(s) added, %s line(s) quantity increased.' % (po.name, lines_added, lines_updated))
             if mode == 'add' else
