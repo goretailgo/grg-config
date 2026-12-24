@@ -268,7 +268,27 @@ class GrgPoApi(models.AbstractModel):
         raise UserError(_('Send product_tmpl_id, product_id or barcode'))
 
     @api.model
+    def _grg_product_taxes(self, env, vals, name, gst, warnings):
+        """Taxes of a product created by parser-variants-v2 from gst_percent: purchase tax only, no sales tax (for now).
+        0 = no taxes. Purchase: the company default when it has this rate, else the matching GST tax; when there is
+        no such tax the default stays, with a warning."""
+        vals['taxes_id'] = [(5, 0, 0)]
+        default = env.company.account_purchase_tax_id
+        if not gst:
+            vals['supplier_taxes_id'] = [(5, 0, 0)]
+        elif not default or default.amount != gst:
+            tax = self._grg_find_tax(env, gst, 'purchase')
+            if tax:
+                vals['supplier_taxes_id'] = [(6, 0, tax.ids)]
+            else:
+                warnings.append(_('%(p)s: no active %(g)s%% purchase tax found, product keeps %(d)s',
+                                  p=name, g=_n(gst), d=default.name or _('no tax')))
+
+    @api.model
     def _grg_apply_taxes(self, env, vals, gst, warnings):
+        if not gst:  # 0 % = no taxes on the product
+            vals.update(taxes_id=[(5, 0, 0)], supplier_taxes_id=[(5, 0, 0)])
+            return
         sale = self._grg_find_tax(env, gst, 'sale')
         purchase = self._grg_find_tax(env, gst, 'purchase')
         vals['taxes_id'] = [(6, 0, sale.ids)]

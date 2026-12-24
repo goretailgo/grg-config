@@ -582,6 +582,7 @@ class GrgPoApi(models.AbstractModel):
                 'pos_category_id': p.get('pos_category_id'),
                 # missing GST % -> 5 (garment default); an explicit 0 means no tax (margin-scheme / tax-inclusive bills)
                 'gst': 5.0 if p.get('gst_percent') in (None, '') else num(p['gst_percent'], 'products[%s].gst_percent' % pi),
+                'gst_sent': p.get('gst_percent') not in (None, ''),
                 'hsn': p.get('hsn_code'),
                 'cost': top_cost,
                 'selling': top_sell,
@@ -742,6 +743,7 @@ class GrgPoApi(models.AbstractModel):
             def price_list_html(pl):
                 return '<pre>%s</pre>' % html_escape(json.dumps(pl, indent=2, ensure_ascii=False))
 
+            warnings = []
             tmpl_meta = {}
             for name, plist in groups.items():
                 create_new, tmpl_id = plist[0]['create_new'], plist[0]['tmpl_id']
@@ -803,6 +805,8 @@ class GrgPoApi(models.AbstractModel):
                     vals['list_price'] = p['selling']
                 if p['hsn'] not in (None, '') and 'l10n_in_hsn_code' in Tmpl._fields:
                     vals['l10n_in_hsn_code'] = str(p['hsn'])
+                if p['gst_sent']:  # without gst_percent Odoo's company default taxes stay
+                    self._grg_product_taxes(env, vals, name, p['gst'], warnings)
                 tmpl_meta[name] = {'tmpl': Tmpl.create(vals), 'is_new': True, 'matched_by': None, 'matches': 0,
                                    'updated': [], 'create_new': create_new, 'active_before': set()}
 
@@ -863,7 +867,6 @@ class GrgPoApi(models.AbstractModel):
                     v['barcode'] = var.barcode or None
 
             # ---------------- selling prices: per product name, on the template + variant price_extra
-            warnings = []
             for name, meta in tmpl_meta.items():
                 t = meta['tmpl']
                 rows = [(v['variant'], v['selling']) for p in groups[name] for v in p['variants']]
