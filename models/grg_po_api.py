@@ -1319,16 +1319,8 @@ class GrgPoApi(models.AbstractModel):
         return data if isinstance(data, dict) else None
 
     @api.model
-    def grg_print_label(self, barcode):
-        """Port of n8n 'Dynamic Selector Print Label By Barcode' + 'Print Label(50x30) updated'."""
-        barcode = str(barcode or '').strip()
-        if not barcode:
-            raise UserError(_('Missing barcode. Use ?barcode=<BARCODE> in the URL.'))
-        product = self.env['product.product'].search([('barcode', '=', barcode)], limit=1, order='id')
-        if not product:
-            raise MissingError(_("No product found in Odoo with barcode '%s'.", barcode))
-        company = self.env.company
-
+    def _grg_label_prices(self, product, company, mrp=None):
+        """MRP, discount and offer price printed on labels (shared by print-label and the label templates)."""
         # discount + round-off from the company Configuration Object (config_user_rp1)
         cfg = self._grg_apply_odoo_overrides(company.grg_get_po_config()).get('config_user_rp1') or {}
         # Discount rule = khatri_pos_discount resolveLineDiscount(), from the product's description JSON:
@@ -1359,12 +1351,26 @@ class GrgPoApi(models.AbstractModel):
         round_by = cfg.get('mrp_roundof_by')
         round_by = round_by if isinstance(round_by, (int, float)) and not isinstance(round_by, bool) and round_by > 0 else None
 
-        mrp = product.list_price or 0
+        mrp = (product.lst_price if mrp is None else mrp) or 0
         offer = mrp * remaining
         offer = (math.floor(offer / round_by + 0.5) * round_by) if round_by else math.floor(offer * 100 + 0.5) / 100
         mrp, discount, offer = _n(float(mrp)), _n(float(discount)), _n(float(offer))
         steps = [_n(x) for x in steps]
         discount_text = ' + '.join('%s%%' % x for x in steps) or '0%'
+        return {'mrp': mrp, 'discount': discount, 'offer_price': offer, 'steps': steps, 'discount_text': discount_text}
+
+    @api.model
+    def grg_print_label(self, barcode):
+        """Port of n8n 'Dynamic Selector Print Label By Barcode' + 'Print Label(50x30) updated'."""
+        barcode = str(barcode or '').strip()
+        if not barcode:
+            raise UserError(_('Missing barcode. Use ?barcode=<BARCODE> in the URL.'))
+        product = self.env['product.product'].search([('barcode', '=', barcode)], limit=1, order='id')
+        if not product:
+            raise MissingError(_("No product found in Odoo with barcode '%s'.", barcode))
+        company = self.env.company
+        pr = self._grg_label_prices(product, company)
+        mrp, discount, offer, steps, discount_text = pr['mrp'], pr['discount'], pr['offer_price'], pr['steps'], pr['discount_text']
         label_product_id = product.default_code or product.barcode or str(product.id)
 
         def js(v, fallback):   # JS `v || fallback`, then String(v)

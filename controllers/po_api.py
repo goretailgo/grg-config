@@ -114,6 +114,16 @@ class GrgPoApiController(http.Controller):
     def print_label(self, barcode=None, **kw):
         return self._run(lambda api, body: api.grg_print_label(barcode))
 
+    # Label designer: every printable field of the API key's company, grouped (new attributes appear by themselves)
+    @http.route(BASE + '/label-fields', methods=['GET'], **ROUTE)
+    def label_fields(self, **kw):
+        return self._run(lambda api, body: api.grg_label_fields())
+
+    # Values for those fields: ?barcode=A[,B,C][&fields=product.name,product.attr.ram][&lot=...] (or ?product_id=)
+    @http.route(BASE + '/label-data', methods=['GET'], **ROUTE)
+    def label_data(self, barcode=None, product_id=None, fields=None, lot=None, **kw):
+        return self._run(lambda api, body: api.grg_label_data(barcode, product_id, fields, lot))
+
     # Authentication: validate the API key, return user / company / db
     @http.route(BASE + '/authenticate', methods=['GET', 'POST'], **ROUTE)
     def authenticate(self, **kw):
